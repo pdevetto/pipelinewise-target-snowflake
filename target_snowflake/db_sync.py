@@ -1,3 +1,4 @@
+import base64
 import json
 import re
 import sys
@@ -321,8 +322,14 @@ class DbSync:
         if self.connection_config.get('private_key'):
             passphrase = self.connection_config.get('private_key_passphrase')
             passphrase_bytes = passphrase.encode('utf-8') if passphrase else None
+            private_key_str = self.connection_config['private_key']
+            # Handle base64-encoded PEM keys (e.g. when sourced from AWS SSM)
+            if not private_key_str.strip().startswith('-----'):
+                private_key_bytes = base64.b64decode(private_key_str)
+            else:
+                private_key_bytes = private_key_str.encode('utf-8')
             private_key = load_pem_private_key(
-                self.connection_config['private_key'].encode('utf-8'),
+                private_key_bytes,
                 password=passphrase_bytes,
             )
             connect_kwargs['private_key'] = private_key.private_bytes(
