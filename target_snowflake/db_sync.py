@@ -4,7 +4,6 @@ import sys
 import time
 
 import snowflake.connector
-from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives.serialization import (
     Encoding,
     NoEncryption,
@@ -325,7 +324,6 @@ class DbSync:
             private_key = load_pem_private_key(
                 self.connection_config['private_key'].encode('utf-8'),
                 password=passphrase_bytes,
-                backend=default_backend(),
             )
             connect_kwargs['private_key'] = private_key.private_bytes(
                 encoding=Encoding.DER,
