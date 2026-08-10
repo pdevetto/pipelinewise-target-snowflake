@@ -1,9 +1,15 @@
 import json
-import sys
-import snowflake.connector
 import re
+import sys
 import time
 
+import snowflake.connector
+from cryptography.hazmat.primitives.serialization import (
+    Encoding,
+    NoEncryption,
+    PrivateFormat,
+    load_pem_private_key,
+)
 from typing import List, Dict, Union, Tuple, Set
 from singer import get_logger
 from target_snowflake import flattening
@@ -21,21 +27,19 @@ def validate_config(config):
     s3_required_config_keys = [
         'account',
         'dbname',
-        'user',
-        'password',
-        'warehouse',
+        'file_format',
         's3_bucket',
         'stage',
-        'file_format'
+        'user',
+        'warehouse',
     ]
 
     snowflake_required_config_keys = [
         'account',
         'dbname',
+        'file_format',
         'user',
-        'password',
         'warehouse',
-        'file_format'
     ]
 
     required_config_keys = []
@@ -55,6 +59,12 @@ def validate_config(config):
     for k in required_config_keys:
         if not config.get(k, None):
             errors.append(f"Required key is missing from config: [{k}]")
+
+    # Require exactly one auth method: password or private_key
+    has_password = bool(config.get('password'))
+    has_private_key = bool(config.get('private_key'))
+    if not has_password and not has_private_key:
+        errors.append("Either 'password' or 'private_key' must be set in config.")
 
     # Check target schema config
     config_default_target_schema = config.get('default_target_schema', None)
@@ -291,23 +301,39 @@ class DbSync:
         if self.stream_schema_message:
             stream = self.stream_schema_message['stream']
 
-        return snowflake.connector.connect(
-            user=self.connection_config['user'],
-            password=self.connection_config['password'],
-            account=self.connection_config['account'],
-            database=self.connection_config['dbname'],
-            warehouse=self.connection_config['warehouse'],
-            role=self.connection_config.get('role', None),
-            autocommit=True,
-            session_parameters={
+        connect_kwargs: Dict = {
+            'account': self.connection_config['account'],
+            'autocommit': True,
+            'database': self.connection_config['dbname'],
+            'role': self.connection_config.get('role', None),
+            'session_parameters': {
                 # Quoted identifiers should be case sensitive
                 'QUOTED_IDENTIFIERS_IGNORE_CASE': 'FALSE',
                 'QUERY_TAG': create_query_tag(self.connection_config.get('query_tag'),
                                               database=self.connection_config['dbname'],
                                               schema=self.schema_name,
                                               table=self.table_name(stream, False, True))
-            }
-        )
+            },
+            'user': self.connection_config['user'],
+            'warehouse': self.connection_config['warehouse'],
+        }
+
+        if self.connection_config.get('private_key'):
+            passphrase = self.connection_config.get('private_key_passphrase')
+            passphrase_bytes = passphrase.encode('utf-8') if passphrase else None
+            private_key = load_pem_private_key(
+                self.connection_config['private_key'].encode('utf-8'),
+                password=passphrase_bytes,
+            )
+            connect_kwargs['private_key'] = private_key.private_bytes(
+                encoding=Encoding.DER,
+                format=PrivateFormat.PKCS8,
+                encryption_algorithm=NoEncryption(),
+            )
+        else:
+            connect_kwargs['password'] = self.connection_config['password']
+
+        return snowflake.connector.connect(**connect_kwargs)
 
     def query(self, query: Union[str, List[str]], params: Dict = None, max_records=0) -> List[Dict]:
         """Run an SQL query in snowflake"""

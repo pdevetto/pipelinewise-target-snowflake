@@ -92,6 +92,17 @@ class TestDBSync(unittest.TestCase):
         config_with_archive_load_files['archive_load_files'] = True
         self.assertGreater(len(validator(config_with_external_stage)), 0)
 
+        # Configuration with private_key instead of password should pass
+        config_with_private_key = minimal_config.copy()
+        config_with_private_key.pop('password')
+        config_with_private_key['private_key'] = 'dummy-private-key'
+        self.assertEqual(len(validator(config_with_private_key)), 0)
+
+        # Configuration with neither password nor private_key should fail
+        config_no_auth = minimal_config.copy()
+        config_no_auth.pop('password')
+        self.assertGreater(len(validator(config_no_auth)), 0)
+
     def test_column_type_mapping(self):
         """Test JSON type to Snowflake column type mappings"""
         mapper = db_sync.column_type
